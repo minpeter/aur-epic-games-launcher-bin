@@ -68,12 +68,15 @@ EOF
   install -Dm644 usr/share/applications/epic-games-launcher.desktop \
     "${pkgdir}/usr/share/applications/epic-games-launcher.desktop"
 
-  install -Dm644 usr/share/icons/hicolor/32x32/apps/EpicGamesLauncher.png \
-    "${pkgdir}/usr/share/icons/hicolor/32x32/apps/EpicGamesLauncher.png"
-  install -Dm644 usr/share/icons/hicolor/128x128/apps/EpicGamesLauncher.png \
-    "${pkgdir}/usr/share/icons/hicolor/128x128/apps/EpicGamesLauncher.png"
-  install -Dm644 usr/share/icons/hicolor/256x256@2/apps/EpicGamesLauncher.png \
-    "${pkgdir}/usr/share/icons/hicolor/256x256@2/apps/EpicGamesLauncher.png"
+  local icons=(usr/share/icons/hicolor/*/apps/EpicGamesLauncher.*)
+  if (( ${#icons[@]} == 0 )) || [[ ! -f "${icons[0]}" ]]; then
+    echo "No EpicGamesLauncher hicolor icons found in deb" >&2
+    return 1
+  fi
+  local icon
+  for icon in "${icons[@]}"; do
+    install -Dm644 "${icon}" "${pkgdir}/${icon}"
+  done
 
   install -Dm644 usr/lib/epic-games-launcher/resources/ThirdPartyNotices.txt \
     "${pkgdir}/usr/share/licenses/${pkgname}/ThirdPartyNotices.txt"

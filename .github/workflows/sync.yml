@@ -122,13 +122,8 @@ jobs:
           if [ -n "$issue_number" ]; then
             gh issue comment "$issue_number" --body "Scheduled sync failed again at ${timestamp}: ${RUN_URL}"
           else
-            gh issue create \
-              --title "$title" \
-              --body "The scheduled AUR sync workflow failed at ${timestamp}.
-
-          Failing run: ${RUN_URL}
-
-          Check the workflow logs for upstream package layout, download URL, or build dependency changes. This issue will close automatically once a subsequent run succeeds."
+            body=$(printf 'The scheduled AUR sync workflow failed at %s.\n\n- Failing run: %s\n\nCheck the workflow logs for upstream package layout, download URL, or build dependency changes. This issue will close automatically once a subsequent run succeeds.' "$timestamp" "$RUN_URL")
+            gh issue create --title "$title" --body "$body"
           fi
 
       - name: Close sync failure issue on recovery

@@ -4,6 +4,10 @@ on:
   schedule:
     # Run every 6 hours (offset from :00 to avoid GitHub Actions top-of-hour congestion)
     - cron: '17 */6 * * *'
+  push:
+    branches: [master]
+    paths:
+      - PKGBUILD
   workflow_dispatch:
     inputs:
       force:
@@ -17,9 +21,12 @@ concurrency:
 
 jobs:
   check-and-sync:
+    if: github.event_name != 'push' || github.actor != 'github-actions[bot]'
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: write
+      issues: write
     env:
       AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
 
@@ -53,12 +60,16 @@ jobs:
       - name: Detect AUR drift
         id: aur
         run: |
-          git clone --depth 1 https://aur.archlinux.org/epic-games-launcher-bin.git "$RUNNER_TEMP/aur"
-          if cmp -s PKGBUILD "$RUNNER_TEMP/aur/PKGBUILD"; then
-            echo "AUR PKGBUILD matches."
-            echo "deploy=false" >> "$GITHUB_OUTPUT"
+          if git clone --depth 1 https://aur.archlinux.org/epic-games-launcher-bin.git "$RUNNER_TEMP/aur" 2>/dev/null; then
+            if cmp -s PKGBUILD "$RUNNER_TEMP/aur/PKGBUILD"; then
+              echo "AUR PKGBUILD matches."
+              echo "deploy=false" >> "$GITHUB_OUTPUT"
+            else
+              diff -u "$RUNNER_TEMP/aur/PKGBUILD" PKGBUILD || true
+              echo "deploy=true" >> "$GITHUB_OUTPUT"
+            fi
           else
-            diff -u "$RUNNER_TEMP/aur/PKGBUILD" PKGBUILD || true
+            echo "AUR package does not exist yet; deploying."
             echo "deploy=true" >> "$GITHUB_OUTPUT"
           fi
           pkgver=$(sed -n 's/^pkgver=//p' PKGBUILD)
@@ -97,3 +108,37 @@ jobs:
           git add PKGBUILD .SRCINFO
           git commit -m "Update to ${{ steps.aur.outputs.version }}"
           git push origin master
+
+      - name: Report scheduled sync failure
+        if: failure() && github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title="Automated AUR sync is failing"
+          timestamp=$(date -u '+%Y-%m-%dT%H:%M:%SZ')
+          issue_number=$(gh issue list --state open --limit 100 --json number,title --jq '.[] | select(.title == "Automated AUR sync is failing") | .number' | head -n 1)
+          if [ -n "$issue_number" ]; then
+            gh issue comment "$issue_number" --body "Scheduled sync failed again at ${timestamp}: ${RUN_URL}"
+          else
+            gh issue create \
+              --title "$title" \
+              --body "The scheduled AUR sync workflow failed at ${timestamp}.
+
+          Failing run: ${RUN_URL}
+
+          Check the workflow logs for upstream package layout, download URL, or build dependency changes. This issue will close automatically once a subsequent run succeeds."
+          fi
+
+      - name: Close sync failure issue on recovery
+        if: success()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          issue_number=$(gh issue list --state open --limit 100 --json number,title --jq '.[] | select(.title == "Automated AUR sync is failing") | .number' | head -n 1)
+          if [ -n "$issue_number" ]; then
+            gh issue close "$issue_number" --comment "AUR sync recovered in ${RUN_URL}."
+          fi
